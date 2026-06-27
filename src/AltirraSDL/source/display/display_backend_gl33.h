@@ -153,8 +153,9 @@ private:
 	// Empty VAO for fullscreen triangle draws
 	GLuint mEmptyVAO = 0;
 
-	// Passthrough program (no effects)
+	// Passthrough programs (no effects)
 	GLuint mPassthroughProgram = 0;
+	GLuint mPassthroughNoFlipProgram = 0;
 	GLint mPassthroughLoc_SourceTex = -1;
 
 	// Screen effects shader cache

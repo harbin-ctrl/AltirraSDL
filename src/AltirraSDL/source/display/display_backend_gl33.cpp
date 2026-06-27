@@ -37,7 +37,6 @@ DisplayBackendGL::DisplayBackendGL(SDL_Window *window, SDL_GLContext glContext)
 	LOG_INFO("GL", "Renderer: %s", glGetString(GL_RENDERER));
 	LOG_INFO("GL", "Version:  %s", glGetString(GL_VERSION));
 
-	// Create empty VAO for fullscreen triangle draws (GL 3.3 core requires a bound VAO)
 	glGenVertexArrays(1, &mEmptyVAO);
 
 	// Compile base programs
@@ -94,6 +93,7 @@ DisplayBackendGL::~DisplayBackendGL() {
 
 	// Clean up programs
 	if (mPassthroughProgram) glDeleteProgram(mPassthroughProgram);
+	if (mPassthroughNoFlipProgram) glDeleteProgram(mPassthroughNoFlipProgram);
 	if (mBicubicProgram) glDeleteProgram(mBicubicProgram);
 	if (mBloomGammaProgram) glDeleteProgram(mBloomGammaProgram);
 	if (mBloomDownProgram) glDeleteProgram(mBloomDownProgram);
@@ -116,6 +116,7 @@ DisplayBackendGL::~DisplayBackendGL() {
 
 void DisplayBackendGL::CompilePassthroughProgram() {
 	mPassthroughProgram = GLCreateProgram(kGLSL_FullscreenTriangleVS, kGLSL_PassthroughFS);
+	mPassthroughNoFlipProgram = GLCreateProgram(kGLSL_FullscreenTriangleVS_NoFlip, kGLSL_PassthroughFS);
 	if (mPassthroughProgram) {
 		mPassthroughLoc_SourceTex = glGetUniformLocation(mPassthroughProgram, "uSourceTex");
 	}
@@ -326,22 +327,29 @@ void DisplayBackendGL::RenderFrame(float dstX, float dstY, float dstW, float dst
 		GLSetFramebufferSRGB(false);
 		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
-		// Blit librashader output to the screen.  librashader output is
-		// in standard GL orientation (Y=0 at bottom); the screen uses
-		// SDL convention (Y=0 at top).  Flip src Y to compensate.
+		// Bypass glBlitFramebuffer which stalls on VideoCore VI!
+		// Instead, draw a textured quad straight to the screen to utilize the tile buffer.
 		int scrX = (int)dstX;
 		int scrY = savedWinH - (int)(dstY + dstH);
-		// Upstream's output clip applies to this final blit to the screen. The source is the
-		// separate final FBO, which holds librashader's output at its own resolution.
+		// Upstream's output clip is a scissor rectangle, so it constrains this draw exactly as it
+		// constrained the blit it replaces. Keep it; only the mechanism of getting pixels to the
+		// screen changes.
 		ApplyOutputClip();
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, mLibrashaderFinalFBO.fbo);
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-		glBlitFramebuffer(
-			0, vpH, vpW, 0,                          // src: flip Y (bottom-up → top-down)
-			scrX, scrY, scrX + vpW, scrY + vpH,      // dst: screen position
-			GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		glViewport(scrX, scrY, vpW, vpH);
+
+		glUseProgram(mPassthroughProgram);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, mLibrashaderFinalFBO.tex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glUniform1i(mPassthroughLoc_SourceTex, 0);
+
+		DrawFullscreen(mPassthroughProgram);
+
+		glUseProgram(0);
+		glBindTexture(GL_TEXTURE_2D, 0);
 		ClearOutputClip();
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 		glViewport(0, 0, savedWinW, savedWinH);
 		return;
 	}
