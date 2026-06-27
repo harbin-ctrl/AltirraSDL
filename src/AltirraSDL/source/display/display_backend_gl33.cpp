@@ -419,6 +419,12 @@ void DisplayBackendGL::RenderFrameInner(float dstX, float dstY, float dstW, floa
 	// Check PAL blending
 	if (mScreenFX.mPALBlendingOffset != 0.0f) hasEffects = true;
 
+	// FORCE DISABLE internal effects if librashader is active
+	// so they don't chain and crush the GPU.
+	if (mLibrashader.HasPreset()) {
+		hasEffects = false;
+	}
+
 	bool useBicubic = (mFilterMode == kATDisplayFilterMode_Bicubic);
 	bool useSharpBilinear = (mFilterMode == kATDisplayFilterMode_SharpBilinear);
 
