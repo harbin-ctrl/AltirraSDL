@@ -1222,6 +1222,32 @@ bool ATUIInit(SDL_Window *window, IDisplayBackend *backend) {
 		LOG_INFO("UI", "ImGui initialized (SDL_Renderer, docking enabled)");
 	}
 
+	// Override ImGui's platform IME handler so it never calls SDL_StopTextInput.
+	// ImGui's SDL3 backend calls SDL_StopTextInput whenever an ImGui text field
+	// loses focus (setup wizard, debugger console, any settings text field).
+	// After that, SDL_EVENT_TEXT_INPUT stops firing entirely.  The emulator's
+	// Natural keyboard mode routes all plain characters (letters, digits,
+	// punctuation) through TEXT_INPUT → HandleTextInput → POKEY.  Without it,
+	// only keys with direct VK-path entries work — notably Return, which is the
+	// only plain key in g_ATDefaultVKeyMap.  We keep SDL text input always
+	// active and only forward the WantVisible=true path for IME rect positioning.
+	ImGui::GetPlatformIO().Platform_SetImeDataFn = [](ImGuiContext*, ImGuiViewport* viewport, ImGuiPlatformImeData* data) {
+		if (data->WantVisible) {
+			SDL_WindowID window_id = (SDL_WindowID)(intptr_t)viewport->PlatformHandle;
+			SDL_Window* win = SDL_GetWindowFromID(window_id);
+			if (win) {
+				SDL_Rect r;
+				r.x = (int)(data->InputPos.x - viewport->Pos.x);
+				r.y = (int)(data->InputPos.y - viewport->Pos.y + data->InputLineHeight);
+				r.w = 1;
+				r.h = (int)data->InputLineHeight;
+				SDL_SetTextInputArea(win, &r, 0);
+			}
+		}
+		// Deliberately do NOT call SDL_StopTextInput: the emulator needs
+		// SDL_EVENT_TEXT_INPUT events at all times for character input.
+	};
+
 #ifdef ALTIRRA_NETPLAY_ENABLED
 	ATNetplayUI_Initialize(window);
 #endif

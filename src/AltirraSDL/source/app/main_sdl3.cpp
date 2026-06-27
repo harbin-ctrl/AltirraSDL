@@ -1000,6 +1000,11 @@ static void HandleEvents() {
 			// re-enable input mapping when the window regains focus.
 			if (ATInputManager *im = g_sim.GetInputManager())
 				im->SetRestrictedMode(false);
+			// Re-arm text input: some X11/Wayland backends deactivate it on
+			// focus loss.  Natural keyboard mode relies on SDL_EVENT_TEXT_INPUT
+			// for plain character delivery; without this re-arm, letters and
+			// digits would stop working after the window regains focus.
+			SDL_StartTextInput(g_pWindow);
 			break;
 
 		// -------- Android / mobile lifecycle --------
