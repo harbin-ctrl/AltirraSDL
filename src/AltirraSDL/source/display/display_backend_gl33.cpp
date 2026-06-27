@@ -237,10 +237,10 @@ void DisplayBackendGL::RenderFrame(float dstX, float dstY, float dstW, float dst
 	int vpH = (int)dstH;
 
 	if (useLibrashader) {
-		// Allocate/resize the intermediate FBO at destination size
-		if (mLibrashaderFBO.width != vpW || mLibrashaderFBO.height != vpH) {
+		// Allocate/resize the intermediate FBO at source size
+		if (mLibrashaderFBO.width != srcW || mLibrashaderFBO.height != srcH) {
 			mLibrashaderFBO.Destroy();
-			mLibrashaderFBO.Create(vpW, vpH, GL_RGBA8);
+			mLibrashaderFBO.Create(srcW, srcH, GL_RGBA8);
 		}
 
 		// Redirect all subsequent rendering into the FBO.
@@ -251,14 +251,16 @@ void DisplayBackendGL::RenderFrame(float dstX, float dstY, float dstW, float dst
 		// Override the window dimensions so viewport calculations inside
 		// RenderScreenFX use the FBO size, not the window size.
 		int savedWinW = mWinW, savedWinH = mWinH;
-		mWinW = vpW;
-		mWinH = vpH;
+		mWinW = srcW;
+		mWinH = srcH;
 
 		// Set the restore target so sub-passes (PAL, bloom, bicubic)
 		// return to this FBO instead of FBO 0 (the screen).
 		mRenderTargetFBO = mLibrashaderFBO.fbo;
 
-		// Render built-in effects into the FBO at (0,0,vpW,vpH)
+		// Render built-in effects into the FBO at the SOURCE resolution, not the window's. The
+		// output clip belongs to the final blit to the screen, so it is suspended here - upstream's
+		// save/disable/restore is kept exactly, only the dimensions passed in differ.
 		const bool savedClipEnabled = mbOutputClipEnabled;
 		const int savedClipX = mOutputClipX;
 		const int savedClipY = mOutputClipY;
@@ -266,7 +268,7 @@ void DisplayBackendGL::RenderFrame(float dstX, float dstY, float dstW, float dst
 		const int savedClipH = mOutputClipH;
 		mbOutputClipEnabled = false;
 		glDisable(GL_SCISSOR_TEST);
-		RenderFrameInner(0.0f, 0.0f, dstW, dstH, srcW, srcH);
+		RenderFrameInner(0.0f, 0.0f, (float)srcW, (float)srcH, srcW, srcH);
 		mbOutputClipEnabled = savedClipEnabled;
 		mOutputClipX = savedClipX;
 		mOutputClipY = savedClipY;
@@ -282,28 +284,32 @@ void DisplayBackendGL::RenderFrame(float dstX, float dstY, float dstW, float dst
 		// Now apply librashader on top: FBO texture → screen
 		++mFrameCounter;
 
-		// Allocate a second FBO for librashader output (input and output
-		// can't share the same FBO since librashader reads from a texture).
-		if (mLibrashaderOutFBO.width != vpW || mLibrashaderOutFBO.height != vpH) {
+		// Allocate a second FBO for librashader input (Y-flipped from Altirra)
+		if (mLibrashaderOutFBO.width != srcW || mLibrashaderOutFBO.height != srcH) {
 			mLibrashaderOutFBO.Destroy();
-			mLibrashaderOutFBO.Create(vpW, vpH, GL_RGBA8);
+			mLibrashaderOutFBO.Create(srcW, srcH, GL_RGBA8);
+		}
+
+		// Allocate a third FBO for high-res librashader output
+		if (mLibrashaderFinalFBO.width != vpW || mLibrashaderFinalFBO.height != vpH) {
+			mLibrashaderFinalFBO.Destroy();
+			mLibrashaderFinalFBO.Create(vpW, vpH, GL_RGBA8);
 		}
 
 		// Our built-in shaders render top-down (Y=0 at top, SDL/ImGui
 		// convention) into mLibrashaderFBO, but librashader expects
 		// standard OpenGL orientation (Y=0 at bottom).  Blit with a Y
-		// flip into mLibrashaderOutFBO, then use that as librashader
-		// input and mLibrashaderFBO as output.
+		// flip into mLibrashaderOutFBO, then use that as librashader input.
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, mLibrashaderFBO.fbo);
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, mLibrashaderOutFBO.fbo);
 		glBlitFramebuffer(
-			0, vpH, vpW, 0,        // src: flip Y
-			0, 0, vpW, vpH,        // dst: standard GL orientation
+			0, srcH, srcW, 0,        // src: flip Y
+			0, 0, srcW, srcH,        // dst: standard GL orientation
 			GL_COLOR_BUFFER_BIT, GL_NEAREST);
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-		mLibrashader.Apply(mLibrashaderOutFBO.tex, mLibrashaderFBO.tex,
-			vpW, vpH, vpW, vpH, mFrameCounter);
+		mLibrashader.Apply(mLibrashaderOutFBO.tex, mLibrashaderFinalFBO.tex,
+			srcW, srcH, vpW, vpH, mFrameCounter);
 
 		// Restore GL state after librashader — some presets may enable
 		// sRGB framebuffer writes which would corrupt ImGui rendering.
@@ -320,8 +326,10 @@ void DisplayBackendGL::RenderFrame(float dstX, float dstY, float dstW, float dst
 		// SDL convention (Y=0 at top).  Flip src Y to compensate.
 		int scrX = (int)dstX;
 		int scrY = savedWinH - (int)(dstY + dstH);
+		// Upstream's output clip applies to this final blit to the screen. The source is the
+		// separate final FBO, which holds librashader's output at its own resolution.
 		ApplyOutputClip();
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, mLibrashaderFBO.fbo);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, mLibrashaderFinalFBO.fbo);
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
 		glBlitFramebuffer(
 			0, vpH, vpW, 0,                          // src: flip Y (bottom-up → top-down)
