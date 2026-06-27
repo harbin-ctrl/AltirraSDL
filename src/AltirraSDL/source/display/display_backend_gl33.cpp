@@ -290,10 +290,17 @@ void DisplayBackendGL::RenderFrame(float dstX, float dstY, float dstW, float dst
 			mLibrashaderOutFBO.Create(srcW, srcH, GL_RGBA8);
 		}
 
+		// Cap the shader resolution at 3x native (720p class) or the viewport size,
+		// whichever is smaller. 3x is exactly enough pixels to render a CRT triad
+		// mask cleanly (1 pixel gap, 2 lit). 4x is 960p which might still be too heavy.
+		int shaderScale = 3;
+		int shaderW = std::min(vpW, srcW * shaderScale);
+		int shaderH = std::min(vpH, srcH * shaderScale);
+
 		// Allocate a third FBO for high-res librashader output
-		if (mLibrashaderFinalFBO.width != vpW || mLibrashaderFinalFBO.height != vpH) {
+		if (mLibrashaderFinalFBO.width != shaderW || mLibrashaderFinalFBO.height != shaderH) {
 			mLibrashaderFinalFBO.Destroy();
-			mLibrashaderFinalFBO.Create(vpW, vpH, GL_RGBA8);
+			mLibrashaderFinalFBO.Create(shaderW, shaderH, GL_RGBA8);
 		}
 
 		// Our built-in shaders render top-down (Y=0 at top, SDL/ImGui
@@ -306,10 +313,8 @@ void DisplayBackendGL::RenderFrame(float dstX, float dstY, float dstW, float dst
 			0, srcH, srcW, 0,        // src: flip Y
 			0, 0, srcW, srcH,        // dst: standard GL orientation
 			GL_COLOR_BUFFER_BIT, GL_NEAREST);
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
 		mLibrashader.Apply(mLibrashaderOutFBO.tex, mLibrashaderFinalFBO.tex,
-			srcW, srcH, vpW, vpH, mFrameCounter);
+			srcW, srcH, shaderW, shaderH, mFrameCounter);
 
 		// Restore GL state after librashader — some presets may enable
 		// sRGB framebuffer writes which would corrupt ImGui rendering.
